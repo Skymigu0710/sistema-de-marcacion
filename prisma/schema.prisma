@@ -1,0 +1,213 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPERADMIN
+  ADMIN
+  WORKER
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum ShiftType {
+  FIXED
+  FLEXIBLE
+}
+
+enum DaysBaseMode {
+  FIXED_30
+  CALENDAR
+  WORKING_DAYS
+}
+
+enum EntryKind {
+  IN
+  OUT
+}
+
+enum EntrySource {
+  WORKER
+  ADMIN
+}
+
+enum OvertimeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OvertimeOrigin {
+  DETECTED
+  ASSIGNED
+}
+
+model Plan {
+  id           String    @id @default(cuid())
+  name         String
+  maxEmployees Int
+  /// Precio mensual en céntimos de sol.
+  priceCents   Int
+  companies    Company[]
+}
+
+model Company {
+  id                        String             @id @default(cuid())
+  name                      String
+  timezone                  String             @default("America/Lima")
+  currency                  String             @default("PEN")
+  // Configuración de marcación y cálculo
+  earlyWindowMinutes        Int                @default(0)
+  daysBaseMode              DaysBaseMode       @default(FIXED_30)
+  deductLate                Boolean            @default(true)
+  deductEarlyLeave          Boolean            @default(true)
+  deductFlexShortfall       Boolean            @default(false)
+  overtimeMultiplierPercent Int                @default(125)
+  // Suscripción
+  planId                    String?
+  plan                      Plan?              @relation(fields: [planId], references: [id])
+  subscriptionStatus        SubscriptionStatus @default(TRIAL)
+  trialEndsAt               DateTime?
+  currentPeriodEnd          DateTime?
+  createdAt                 DateTime           @default(now())
+
+  users       User[]
+  employees   Employee[]
+  shifts      Shift[]
+  entries     TimeEntry[]
+  permissions EarlyClockPermission[]
+  overtime    OvertimeRecord[]
+  auditLogs   AuditLog[]
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  companyId          String?
+  company            Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  email              String    @unique
+  name               String
+  passwordHash       String
+  role               Role
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  employee           Employee?
+
+  @@index([companyId])
+}
+
+model Shift {
+  id                 String     @id @default(cuid())
+  companyId          String
+  company            Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name               String
+  type               ShiftType
+  workDays           Int[]
+  startMinute        Int        @default(0)
+  endMinute          Int        @default(0)
+  dailyTargetMinutes Int        @default(0)
+  toleranceMinutes   Int        @default(0)
+  employees          Employee[]
+
+  @@index([companyId])
+}
+
+model Employee {
+  id                 String   @id @default(cuid())
+  companyId          String
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  documentId         String?
+  /// Sueldo mensual en céntimos.
+  monthlySalaryCents Int
+  shiftId            String
+  shift              Shift    @relation(fields: [shiftId], references: [id])
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  entries     TimeEntry[]
+  permissions EarlyClockPermission[]
+  overtime    OvertimeRecord[]
+
+  @@index([companyId])
+}
+
+model TimeEntry {
+  id         String      @id @default(cuid())
+  companyId  String
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  kind       EntryKind
+  /// Instante en UTC, siempre puesto por el servidor (o por el admin al corregir).
+  at         DateTime
+  /// Fecha local del turno al que pertenece ("YYYY-MM-DD").
+  workDate   String
+  source     EntrySource @default(WORKER)
+  note       String?
+  createdAt  DateTime    @default(now())
+
+  @@index([companyId, workDate])
+  @@index([employeeId, at])
+}
+
+model EarlyClockPermission {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  /// Fecha local "YYYY-MM-DD".
+  date        String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@unique([employeeId, date])
+  @@index([companyId])
+}
+
+model OvertimeRecord {
+  id          String         @id @default(cuid())
+  companyId   String
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date        String
+  minutes     Int
+  status      OvertimeStatus @default(PENDING)
+  origin      OvertimeOrigin
+  note        String?
+  decidedById String?
+  createdAt   DateTime       @default(now())
+
+  @@index([companyId, date])
+  @@index([employeeId, date])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actorId   String
+  action    String
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  reason    String?
+  at        DateTime @default(now())
+
+  @@index([companyId, at])
+}

@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: marcacion
+      POSTGRES_PASSWORD: marcacion
+      POSTGRES_DB: marcacion
+    ports: ["5433:5432"]
+    volumes: ["dbdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marcacion -d marcacion"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  dbdata:
+
+
