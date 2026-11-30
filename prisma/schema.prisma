@@ -72,6 +72,9 @@ model Company {
   deductLate                Boolean            @default(true)
   deductEarlyLeave          Boolean            @default(true)
   deductFlexShortfall       Boolean            @default(false)
+  /// Minutos después del inicio del turno sin marcar entrada para contar falta.
+  absenceAfterMinutes       Int                @default(60)
+  deductAbsence             Boolean            @default(true)
   overtimeMultiplierPercent Int                @default(125)
   // Suscripción
   planId                    String?

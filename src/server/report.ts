@@ -1,8 +1,8 @@
 import "server-only";
 import type { Company } from "@prisma/client";
 import { summarizeEmployee, type EmployeeSummary } from "@/domain/payroll";
-import type { DayResult } from "@/domain/schedule";
-import { daysInMonth } from "@/lib/time";
+import { absentDates, type DayResult } from "@/domain/schedule";
+import { daysInMonth, localDateStr, localParts } from "@/lib/time";
 import { evaluateEntries, toDomainShift } from "./clock";
 import { prisma } from "./db";
 
@@ -18,10 +18,13 @@ export type ReportRow = {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-export async function buildReport(company: Company, year: number, month: number): Promise<ReportRow[]> {
+export async function buildReport(company: Company, year: number, month: number, now = new Date()): Promise<ReportRow[]> {
   const from = `${year}-${pad(month)}-01`;
   const to = `${year}-${pad(month)}-${pad(daysInMonth(year, month))}`;
   const range = { gte: from, lte: to };
+  // Corte del pago: hoy si es el mes en curso, mes completo si ya pasó, nada si es futuro.
+  const cur = localParts(now, company.timezone);
+  const upToDay = year * 12 + month < cur.year * 12 + cur.month ? null : year * 12 + month > cur.year * 12 + cur.month ? 0 : cur.day;
 
   const [employees, entries, overtime] = await Promise.all([
     prisma.employee.findMany({ where: { companyId: company.id }, include: { shift: true }, orderBy: { name: "asc" } }),
@@ -42,6 +45,20 @@ export async function buildReport(company: Company, year: number, month: number)
         const d = evaluateEntries(shift, company.timezone, date, list);
         if (d) days.push(d);
       }
+      // Faltas: solo trabajadores activos, desde que existen en el sistema y hasta hoy.
+      const today = localDateStr(now, company.timezone);
+      const absent = emp.active
+        ? absentDates({
+            shift,
+            tz: company.timezone,
+            from,
+            to: to < today ? to : today,
+            now,
+            afterMinutes: company.absenceAfterMinutes,
+            since: emp.createdAt,
+            workedDates: mine.filter((x) => x.kind === "IN").map((x) => x.workDate),
+          })
+        : [];
       const ot = overtime.filter((o) => o.employeeId === emp.id);
       const approved = ot.filter((o) => o.status === "APPROVED").reduce((a, o) => a + o.minutes, 0);
       const pending = ot.filter((o) => o.status === "PENDING").reduce((a, o) => a + o.minutes, 0);
@@ -57,16 +74,19 @@ export async function buildReport(company: Company, year: number, month: number)
           shift,
           monthlySalaryCents: emp.monthlySalaryCents,
           days,
+          absentDays: absent.length,
           approvedOvertimeMinutes: approved,
           config: {
             daysBaseMode: company.daysBaseMode,
             deductLate: company.deductLate,
             deductEarlyLeave: company.deductEarlyLeave,
             deductFlexShortfall: company.deductFlexShortfall,
+            deductAbsence: company.deductAbsence,
             overtimeMultiplierPercent: company.overtimeMultiplierPercent,
           },
           year,
           month,
+          upToDay,
         }),
       };
     });

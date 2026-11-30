@@ -26,14 +26,14 @@ export async function GET(req: Request) {
 
   const rows = await buildReport(s.company, year, month);
   const header = [
-    "Trabajador", "Turno", "Sueldo", "Dias trabajados", "Min tardanza", "Min salida antes",
-    "Min extras aprobadas", "Descuento", "Pago extras", "Sueldo a pagar",
+    "Trabajador", "Turno", "Sueldo", "Dias trabajados", "Faltas", "Min tardanza", "Min salida antes",
+    "Min extras aprobadas", "Descuento", "Pago extras", "Sueldo a pagar", "Pago hasta hoy",
   ];
   const lines = rows.map((r) =>
     [
-      r.name, r.shiftName, soles(r.monthlySalaryCents), r.daysWorked, r.summary.lateMinutes,
+      r.name, r.shiftName, soles(r.monthlySalaryCents), r.daysWorked, r.summary.absentDays, r.summary.lateMinutes,
       r.summary.earlyLeaveMinutes, r.summary.approvedOvertimeMinutes, soles(r.summary.discountCents),
-      soles(r.summary.overtimeCents), soles(r.monthlySalaryCents + r.summary.netAdjustmentCents),
+      soles(r.summary.overtimeCents), soles(r.monthlySalaryCents + r.summary.netAdjustmentCents), soles(r.summary.payToDateCents),
     ].map(cell).join(","),
   );
   const csv = "\uFEFF" + [header.map(cell).join(","), ...lines].join("\r\n");

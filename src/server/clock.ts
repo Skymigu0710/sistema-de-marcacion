@@ -1,7 +1,7 @@
 ﻿import "server-only";
 import type { Company, Employee, Shift as DbShift, TimeEntry } from "@prisma/client";
 import { canClockIn, evaluateDay, type DayResult, type Shift } from "@/domain/schedule";
-import { localDateStr } from "@/lib/time";
+import { addDays, localDateStr } from "@/lib/time";
 import { prisma } from "./db";
 import { UserError } from "./session";
 
@@ -14,6 +14,26 @@ export function toDomainShift(s: DbShift): Shift {
     dailyTargetMinutes: s.dailyTargetMinutes,
     toleranceMinutes: s.toleranceMinutes,
   };
+}
+
+/** Fechas de turno cercanas a hoy (ayer, hoy, mañana) que ya tienen una entrada. */
+async function workedDatesAround(
+  db: Pick<typeof prisma, "timeEntry">,
+  employee: Employee,
+  company: Company,
+  now: Date,
+): Promise<string[]> {
+  const today = localDateStr(now, company.timezone);
+  const rows = await db.timeEntry.findMany({
+    where: {
+      employeeId: employee.id,
+      companyId: company.id,
+      kind: "IN",
+      workDate: { in: [addDays(today, -1), today, addDays(today, 1)] },
+    },
+    select: { workDate: true },
+  });
+  return rows.map((r) => r.workDate);
 }
 
 /** Evalúa un día usando la primera entrada y la última salida. */
@@ -47,6 +67,8 @@ export async function getClockState(employee: Employee, company: Company, now = 
     tz: company.timezone,
     windowMinutes: company.earlyWindowMinutes,
     hasPermissionToday: Boolean(permission),
+    absenceAfterMinutes: company.absenceAfterMinutes,
+    workedDates: await workedDatesAround(prisma, employee, company, now),
   });
   return { open, lastEntry, check };
 }
@@ -70,6 +92,8 @@ export async function clockIn(employee: Employee, company: Company, now = new Da
       tz: company.timezone,
       windowMinutes: company.earlyWindowMinutes,
       hasPermissionToday: Boolean(permission),
+      absenceAfterMinutes: company.absenceAfterMinutes,
+      workedDates: await workedDatesAround(tx, employee, company, now),
     });
     if (!check.ok) throw new UserError(clockInErrorMessage(check, company.timezone));
 
@@ -130,6 +154,8 @@ function clockInErrorMessage(c: Exclude<ReturnType<typeof canClockIn>, { ok: tru
     }
     case "SHIFT_ENDED":
       return "Tu turno de hoy ya terminó. Consulta con tu administrador.";
+    case "ABSENT":
+      return "Pasó la hora límite y se registró tu falta. Pide a tu administrador que te habilite para marcar.";
     case "NOT_WORKDAY":
       return "Hoy no es un día de trabajo para ti. Consulta con tu administrador.";
   }

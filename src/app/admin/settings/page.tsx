@@ -23,6 +23,11 @@ export default async function SettingsPage() {
             <input id="earlyWindowMinutes" name="earlyWindowMinutes" type="number" min={0} max={240} defaultValue={company.earlyWindowMinutes} className="input" />
           </div>
           <div>
+            <label className="label" htmlFor="absenceAfterMinutes">Minutos después del inicio del turno para contar falta</label>
+            <input id="absenceAfterMinutes" name="absenceAfterMinutes" type="number" min={1} max={480} defaultValue={company.absenceAfterMinutes} className="input" />
+            <p className="mt-1 text-xs text-slate-500">Pasado este tiempo sin marcar entrada, el trabajador queda con falta y solo tú puedes habilitarlo para marcar.</p>
+          </div>
+          <div>
             <label className="label" htmlFor="daysBaseMode">Días para calcular el valor del minuto</label>
             <select id="daysBaseMode" name="daysBaseMode" defaultValue={company.daysBaseMode} className="input">
               <option value="FIXED_30">Siempre 30 días</option>
@@ -38,6 +43,7 @@ export default async function SettingsPage() {
             <legend className="label">Qué se descuenta</legend>
             {(
               [
+                ["deductAbsence", "Faltas (día completo)", company.deductAbsence],
                 ["deductLate", "Tardanzas", company.deductLate],
                 ["deductEarlyLeave", "Salidas antes de hora", company.deductEarlyLeave],
                 ["deductFlexShortfall", "Horas faltantes en turnos sin horario fijo", company.deductFlexShortfall],

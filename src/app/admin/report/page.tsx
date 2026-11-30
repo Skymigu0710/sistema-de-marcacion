@@ -62,12 +62,29 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
               <div><dt className="text-slate-500">Días trabajados</dt><dd className="font-medium">{r.daysWorked}</dd></div>
+              <div><dt className="text-slate-500">Faltas</dt><dd className="font-medium">{r.summary.absentDays}</dd></div>
               <div><dt className="text-slate-500">Tardanzas</dt><dd className="font-medium">{duration(r.summary.lateMinutes)}</dd></div>
               <div><dt className="text-slate-500">Salidas antes</dt><dd className="font-medium">{duration(r.summary.earlyLeaveMinutes)}</dd></div>
               <div><dt className="text-slate-500">Extras aprobadas</dt><dd className="font-medium">{duration(r.summary.approvedOvertimeMinutes)}</dd></div>
               <div><dt className="text-slate-500">Descuento</dt><dd className="font-semibold text-red-700">{money(r.summary.discountCents, cur)}</dd></div>
               <div><dt className="text-slate-500">Pago extras</dt><dd className="font-semibold text-emerald-700">{money(r.summary.overtimeCents, cur)}</dd></div>
-              <div className="col-span-2"><dt className="text-slate-500">Sueldo a pagar</dt><dd className="text-lg font-bold">{money(r.monthlySalaryCents + r.summary.netAdjustmentCents, cur)}</dd></div>
+              {r.summary.isPartial ? (
+                <>
+                  <div className="col-span-2">
+                    <dt className="text-slate-500">Pago hasta hoy ({r.summary.accruedDays} de {r.summary.daysBase} días)</dt>
+                    <dd className="text-lg font-bold">{money(r.summary.payToDateCents, cur)}</dd>
+                    <p className="text-xs text-slate-500">
+                      Sueldo ganado {money(r.summary.accruedSalaryCents, cur)} - descuentos {money(r.summary.discountCents, cur)} + extras {money(r.summary.overtimeCents, cur)}
+                    </p>
+                  </div>
+                  <div className="col-span-2">
+                    <dt className="text-slate-500">Sueldo del mes (si no hay más descuentos)</dt>
+                    <dd className="font-medium">{money(r.monthlySalaryCents + r.summary.netAdjustmentCents, cur)}</dd>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-2"><dt className="text-slate-500">Sueldo a pagar</dt><dd className="text-lg font-bold">{money(r.monthlySalaryCents + r.summary.netAdjustmentCents, cur)}</dd></div>
+              )}
             </dl>
             {r.pendingOvertimeMinutes > 0 && (
               <p className="mt-2 text-xs text-amber-700">Hay {duration(r.pendingOvertimeMinutes)} de horas extras sin revisar.</p>

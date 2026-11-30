@@ -1,4 +1,4 @@
-# Informe técnico: Sistema de marcación
+﻿# Informe técnico: Sistema de marcación
 
 Fecha: noviembre 2026. Estado: MVP funcional para correr en local.
 
@@ -82,7 +82,7 @@ No necesita cuenta de AWS ni de ningún otro servicio.
 ### Pasos
 
 ```
-git clone https://github.com/skymigu/sistema-de-marcacion.git
+git clone https://github.com/Skymigu0710/sistema-de-marcacion.git
 cd sistema-de-marcacion
 npm install
 npm run setup
@@ -174,3 +174,4 @@ Comandos útiles:
 3. Agregar Row Level Security y recuperación de contraseña por correo.
 4. Probar con una empresa piloto, con cobro por Yape.
 5. Automatizar el cobro con una pasarela cuando haya volumen.
+

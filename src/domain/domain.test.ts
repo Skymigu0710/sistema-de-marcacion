@@ -1,6 +1,6 @@
-﻿import { describe, expect, it } from "vitest";
-import { amountForMinutes, daysBase, summarizeEmployee, type PayrollConfig } from "./payroll";
-import { canClockIn, evaluateDay, shiftDailyMinutes, type Shift } from "./schedule";
+import { describe, expect, it } from "vitest";
+import { accruedDays, amountForMinutes, daysBase, summarizeEmployee, type PayrollConfig } from "./payroll";
+import { absentDates, canClockIn, evaluateDay, shiftDailyMinutes, type Shift } from "./schedule";
 import { accessLevel } from "./subscription";
 import { zonedToUtc } from "@/lib/time";
 
@@ -188,3 +188,80 @@ describe("accessLevel", () => {
 });
 
 
+
+describe("faltas", () => {
+  const abs = { shift: day8, tz: TZ, windowMinutes: 10, hasPermissionToday: false, absenceAfterMinutes: 60, workedDates: [] as string[] };
+
+  it("hasta 60 min despues del inicio aun puede marcar (con tardanza)", () => {
+    expect(canClockIn({ ...abs, now: at("2025-03-03", "09:00") }).ok).toBe(true);
+  });
+  it("pasada la hora limite sin entrada queda con falta y no puede marcar", () => {
+    expect(canClockIn({ ...abs, now: at("2025-03-03", "09:01") })).toEqual({ ok: false, code: "ABSENT" });
+  });
+  it("el admin lo habilita con permiso y puede marcar", () => {
+    expect(canClockIn({ ...abs, hasPermissionToday: true, now: at("2025-03-03", "10:30") })).toEqual({ ok: true, workDate: "2025-03-03" });
+  });
+  it("quien ya marco entrada ese dia no queda bloqueado", () => {
+    expect(canClockIn({ ...abs, workedDates: ["2025-03-03"], now: at("2025-03-03", "12:00") }).ok).toBe(true);
+  });
+  it("turno nocturno: falta contada desde el inicio de ayer", () => {
+    const n = { ...abs, shift: night12 };
+    expect(canClockIn({ ...n, now: at("2025-03-04", "01:00") })).toEqual({ ok: false, code: "ABSENT" });
+    expect(canClockIn({ ...n, now: at("2025-03-03", "19:30") }).ok).toBe(true);
+  });
+
+  const range = { shift: day8, tz: TZ, from: "2025-03-03", to: "2025-03-09", afterMinutes: 60, since: at("2025-03-01", "00:00") };
+  it("absentDates: solo dias laborables sin entrada y ya vencidos", () => {
+    const now = at("2025-03-07", "08:30"); // viernes: aun dentro de la hora limite
+    expect(absentDates({ ...range, now, workedDates: ["2025-03-04"] })).toEqual(["2025-03-03", "2025-03-05", "2025-03-06"]);
+  });
+  it("absentDates: no cuenta turnos anteriores a la creacion del trabajador ni dias no laborables", () => {
+    const now = at("2025-03-10", "12:00");
+    expect(absentDates({ ...range, now, since: at("2025-03-05", "07:00"), workedDates: [] })).toEqual(["2025-03-05", "2025-03-06", "2025-03-07"]);
+  });
+  it("absentDates: turnos flexibles no generan falta", () => {
+    expect(absentDates({ ...range, shift: flex, now: at("2025-03-10", "12:00"), workedDates: [] })).toEqual([]);
+  });
+  it("descuenta el dia completo por falta (sueldo / dias base)", () => {
+    const config: PayrollConfig = { daysBaseMode: "FIXED_30", deductLate: true, deductEarlyLeave: true, deductFlexShortfall: false, deductAbsence: true, overtimeMultiplierPercent: 125 };
+    const s = summarizeEmployee({ shift: day8, monthlySalaryCents: 150000, days: [], absentDays: 2, approvedOvertimeMinutes: 0, config, year: 2025, month: 3 });
+    expect(s.absentDays).toBe(2);
+    expect(s.discountCents).toBe(10000); // 2 x 1500000/30 centimos = 2 x 5000
+    expect(summarizeEmployee({ shift: day8, monthlySalaryCents: 150000, days: [], absentDays: 2, approvedOvertimeMinutes: 0, config: { ...config, deductAbsence: false }, year: 2025, month: 3 }).discountCents).toBe(0);
+  });
+});
+
+describe("pago hasta la fecha", () => {
+  const config: PayrollConfig = { daysBaseMode: "FIXED_30", deductLate: true, deductEarlyLeave: true, deductFlexShortfall: false, deductAbsence: true, overtimeMultiplierPercent: 125 };
+  const args = { shift: day8, monthlySalaryCents: 100000, days: [], absentDays: 1, approvedOvertimeMinutes: 0, year: 2026, month: 11 };
+
+  it("devengado: 30 dias fijos, calendario y dias laborables", () => {
+    expect(accruedDays("FIXED_30", 2026, 11, mondayToFriday, 27)).toBe(27);
+    expect(accruedDays("FIXED_30", 2026, 12, mondayToFriday, 31)).toBe(30); // fin de mes = sueldo completo
+    expect(accruedDays("CALENDAR", 2026, 12, mondayToFriday, 15)).toBe(15);
+    expect(accruedDays("WORKING_DAYS", 2026, 11, mondayToFriday, 27)).toBe(referenceWorkdays());
+    expect(accruedDays("FIXED_30", 2026, 11, mondayToFriday, null)).toBe(30);
+  });
+  it("mes en curso: sueldo ganado - descuentos", () => {
+    const s = summarizeEmployee({ ...args, config, upToDay: 27 });
+    expect(s.isPartial).toBe(true);
+    expect(s.accruedSalaryCents).toBe(90000); // 27/30 de S/ 1,000
+    expect(s.discountCents).toBe(3333); // 1 falta = 480 min
+    expect(s.payToDateCents).toBe(90000 - 3333);
+  });
+  it("mes completo: coincide con sueldo - descuentos", () => {
+    const s = summarizeEmployee({ ...args, config });
+    expect(s.isPartial).toBe(false);
+    expect(s.payToDateCents).toBe(100000 - 3333);
+  });
+});
+
+/** Lun a vie entre el 1 y el 27 de noviembre de 2026. */
+function referenceWorkdays(): number {
+  let n = 0;
+  for (let d = 1; d <= 27; d++) {
+    const wd = new Date(Date.UTC(2026, 10, d)).getUTCDay();
+    if (wd >= 1 && wd <= 5) n++;
+  }
+  return n;
+}

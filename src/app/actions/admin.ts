@@ -300,6 +300,46 @@ export async function deleteEntry(_: FormState, form: FormData): Promise<FormSta
 
 // ---------- Configuración ----------
 
+export async function updateEntry(_: FormState, form: FormData): Promise<FormState> {
+  return run(async () => {
+    const s = await admin();
+    const d = z
+      .object({
+        id: z.string(),
+        time: z.string(),
+        nextDay: z.string().optional(),
+        reason: z.string().trim().min(3, "Escribe el motivo de la corrección").max(200),
+      })
+      .parse(Object.fromEntries(form));
+    const entry = await prisma.timeEntry.findFirst({ where: { id: d.id, companyId: s.company.id }, include: { employee: true } });
+    if (!entry) throw new UserError("Marcación no encontrada");
+    let minute: number;
+    try {
+      minute = hhmmToMinute(d.time);
+    } catch {
+      throw new UserError("Hora inválida");
+    }
+    const at = zonedToUtc(entry.workDate, minute + (d.nextDay === "on" ? 1440 : 0), s.company.timezone);
+    await prisma.$transaction(async (tx) => {
+      await tx.timeEntry.update({ where: { id: entry.id }, data: { at, source: "ADMIN", note: d.reason } });
+      await tx.auditLog.create({
+        data: {
+          companyId: s.company.id,
+          actorId: s.user.id,
+          action: "UPDATE_ENTRY",
+          entity: "TimeEntry",
+          entityId: entry.id,
+          before: { kind: entry.kind, at: entry.at.toISOString() },
+          after: { kind: entry.kind, at: at.toISOString() },
+          reason: d.reason,
+        },
+      });
+      await syncDetectedOvertime(tx, entry.employee, s.company, entry.workDate);
+    });
+    return "Marcación corregida";
+  });
+}
+
 export async function updateSettings(_: FormState, form: FormData): Promise<FormState> {
   return run(async () => {
     const s = await admin();
@@ -315,6 +355,7 @@ export async function updateSettings(_: FormState, form: FormData): Promise<Form
           }
         }, "Zona horaria inválida"),
         earlyWindowMinutes: z.coerce.number().int().min(0).max(240),
+        absenceAfterMinutes: z.coerce.number().int().min(1).max(480),
         daysBaseMode: z.enum(["FIXED_30", "CALENDAR", "WORKING_DAYS"]),
         overtimeMultiplierPercent: z.coerce.number().int().min(100).max(300),
       })
@@ -322,7 +363,7 @@ export async function updateSettings(_: FormState, form: FormData): Promise<Form
     const on = (k: string) => form.get(k) === "on";
     await prisma.company.update({
       where: { id: s.company.id },
-      data: { ...d, deductLate: on("deductLate"), deductEarlyLeave: on("deductEarlyLeave"), deductFlexShortfall: on("deductFlexShortfall") },
+      data: { ...d, deductAbsence: on("deductAbsence"), deductLate: on("deductLate"), deductEarlyLeave: on("deductEarlyLeave"), deductFlexShortfall: on("deductFlexShortfall") },
     });
     await audit(s.company.id, s.user.id, "UPDATE", "Company", s.company.id, { after: d });
     return "Configuración guardada";

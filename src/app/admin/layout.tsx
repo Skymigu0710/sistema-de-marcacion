@@ -10,7 +10,7 @@ const NAV = [
   ["/admin/shifts", "Turnos"],
   ["/admin/permissions", "Permisos"],
   ["/admin/overtime", "Horas extras"],
-  ["/admin/attendance", "Asistencia"],
+  ["/admin/log", "Registro"],
   ["/admin/report", "Reporte"],
   ["/admin/settings", "Ajustes"],
 ] as const;

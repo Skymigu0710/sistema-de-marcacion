@@ -1,28 +1,28 @@
 import { Form } from "@/components/form";
-import { dateTimeOf, timeOf } from "@/lib/format";
+import { AttendanceLog } from "@/components/attendance-log";
+import { timeOf } from "@/lib/format";
+import { buildAttendanceLog, resolveMonth } from "@/server/attendance-log";
 import { localDateStr } from "@/lib/time";
 import { getClockState } from "@/server/clock";
-import { prisma } from "@/server/db";
 import { requireRole } from "@/server/session";
 import { changePassword, logout } from "../actions/auth";
 import { clockAction } from "../actions/worker";
 
 export const dynamic = "force-dynamic";
 
-export default async function WorkerPage() {
+export default async function WorkerPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
+  const sp = await searchParams;
   const s = await requireRole("WORKER");
   const { company, employee, user } = s;
   if (!employee) return <p className="p-4">Tu cuenta no tiene un perfil de trabajador.</p>;
 
   const tz = company.timezone;
   const now = new Date();
-  const [state, recent] = await Promise.all([
+  const m = resolveMonth(sp.month, tz, now);
+  const [state, log] = await Promise.all([
     getClockState(employee, company, now),
-    prisma.timeEntry.findMany({
-      where: { employeeId: employee.id, companyId: company.id },
-      orderBy: { at: "desc" },
-      take: 10,
-    }),
+    // Siempre el registro del propio trabajador de la sesión, nunca un id del cliente.
+    buildAttendanceLog(company, m.from, m.to, employee.id, now),
   ]);
 
   const canIn = !state.open && state.check?.ok === true;
@@ -32,9 +32,11 @@ export default async function WorkerPage() {
     hint =
       state.check.code === "TOO_EARLY"
         ? `Podrás marcar desde las ${timeOf(state.check.opensAt, tz)}`
-        : state.check.code === "SHIFT_ENDED"
-          ? "Tu turno de hoy ya terminó"
-          : "Hoy no es día de trabajo para ti";
+        : state.check.code === "ABSENT"
+          ? "Pasó la hora límite: tienes falta hoy. Pide a tu administrador que te habilite."
+          : state.check.code === "SHIFT_ENDED"
+            ? "Tu turno de hoy ya terminó"
+            : "Hoy no es día de trabajo para ti";
   }
 
   return (
@@ -72,21 +74,15 @@ export default async function WorkerPage() {
       </section>
 
       <section className="card">
-        <h2 className="mb-2 font-semibold">Mis últimas marcaciones</h2>
-        {recent.length === 0 ? (
-          <p className="text-sm text-slate-500">Todavía no tienes marcaciones.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {recent.map((e) => (
-              <li key={e.id} className="flex items-center justify-between py-2 text-sm">
-                <span className={e.kind === "IN" ? "font-medium text-emerald-700" : "font-medium text-rose-700"}>
-                  {e.kind === "IN" ? "Entrada" : "Salida"}
-                </span>
-                <span className="text-slate-600">{dateTimeOf(e.at, tz)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <h2 className="mb-2 font-semibold">Mi registro</h2>
+        <form className="mb-3 flex items-end gap-2">
+          <div className="flex-1">
+            <label className="label" htmlFor="month">Mes</label>
+            <input id="month" name="month" type="month" defaultValue={m.key} className="input" />
+          </div>
+          <button className="btn btn-secondary">Ver</button>
+        </form>
+        <AttendanceLog rows={log} />
       </section>
 
       <details className="card" open={user.mustChangePassword}>

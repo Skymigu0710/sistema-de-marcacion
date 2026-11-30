@@ -36,7 +36,7 @@ export function occurrenceFor(shift: Shift, date: string, tz: string): Occurrenc
 export type ClockInCheck =
   | { ok: true; workDate: string }
   | { ok: false; code: "TOO_EARLY"; opensAt: Date }
-  | { ok: false; code: "NOT_WORKDAY" | "SHIFT_ENDED" };
+  | { ok: false; code: "NOT_WORKDAY" | "SHIFT_ENDED" | "ABSENT" };
 
 export type ClockInInput = {
   now: Date;
@@ -46,6 +46,10 @@ export type ClockInInput = {
   windowMinutes: number;
   /** El admin asignó un permiso para la fecha local actual. */
   hasPermissionToday: boolean;
+  /** Pasados estos minutos desde el inicio del turno sin entrada, el día cuenta como falta y solo el admin puede habilitar la marcación. */
+  absenceAfterMinutes?: number;
+  /** Fechas de turno (YYYY-MM-DD) que ya tienen una entrada. */
+  workedDates?: string[];
 };
 
 /** Decide si el trabajador puede marcar entrada ahora. */
@@ -67,7 +71,15 @@ export function canClockIn(i: ClockInInput): ClockInCheck {
   const current = occs.find(
     (o) => i.now.getTime() >= o.start.getTime() - windowMs && i.now.getTime() <= o.end.getTime(),
   );
-  if (current) return { ok: true, workDate: current.date };
+  if (current) {
+    const absent =
+      i.absenceAfterMinutes !== undefined &&
+      !i.hasPermissionToday &&
+      !(i.workedDates ?? []).includes(current.date) &&
+      i.now.getTime() > current.start.getTime() + i.absenceAfterMinutes * 60000;
+    if (absent) return { ok: false, code: "ABSENT" };
+    return { ok: true, workDate: current.date };
+  }
 
   if (i.hasPermissionToday) {
     // Con permiso se asocia al turno más cercano que aún no terminó, o al día de hoy.
@@ -138,4 +150,30 @@ export function evaluateDay(args: {
     result.overtimeMinutes = Math.max(0, minutesBetween(occ.end, clockOut));
   }
   return result;
+}
+
+/**
+ * Fechas de turno fijo (entre `from` y `to`, inclusive) que cuentan como falta: ya pasaron
+ * `afterMinutes` desde el inicio, no tienen ninguna entrada y el turno empezó después de `since`
+ * (para no marcar falta antes de que el trabajador existiera en el sistema).
+ */
+export function absentDates(args: {
+  shift: Shift;
+  tz: string;
+  from: string;
+  to: string;
+  now: Date;
+  afterMinutes: number;
+  since: Date;
+  workedDates: Iterable<string>;
+}): string[] {
+  const worked = new Set(args.workedDates);
+  const out: string[] = [];
+  for (let d = args.from; d <= args.to; d = addDays(d, 1)) {
+    const occ = occurrenceFor(args.shift, d, args.tz);
+    if (!occ || worked.has(d)) continue;
+    if (occ.start.getTime() < args.since.getTime()) continue;
+    if (args.now.getTime() > occ.start.getTime() + args.afterMinutes * 60000) out.push(d);
+  }
+  return out;
 }
